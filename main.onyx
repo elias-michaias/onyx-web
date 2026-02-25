@@ -2,7 +2,7 @@ use core {*}
 
 DOM :: js.Global->get("document")
 
-console :: struct {
+console :: interface () {
     log :: (msgs: ..any) => {
         for msg in msgs {
             js.Global->get("console")->call("log", conv.format_va("{}", any.[msg]))
@@ -11,5 +11,5 @@ console :: struct {
 }
 
 main :: () {
-    console.log("foobar")
+    console.log("foobar", 21)
 }

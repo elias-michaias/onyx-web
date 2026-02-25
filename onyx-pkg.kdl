@@ -15,7 +15,7 @@ build {
     default {
         runtime "js" 
         source "./main.onyx" 
-        target "./server/static/app.wasm" 
+        target "./server/app.wasm" 
     }
 }
 
