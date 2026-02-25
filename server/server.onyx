@@ -1,0 +1,20 @@
+#load "./lib/packages.onyx"
+use http.server
+
+main :: () {
+    static := server.static("/static", ".")
+    logger := server.logger(style=.V2)
+    router := server.router()
+
+    router->get("/", (req, res) => {
+        res->status(200)
+        res->file("./index.html")
+    })
+
+    app := server.pipeline()
+    app->add(&static)
+    app->add(&router)
+    app->add(&logger)
+
+    host := server.tcp(&app)->serve(8080)
+}

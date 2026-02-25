@@ -1,0 +1,32 @@
+package {
+    name "" 
+    author "" 
+    url "" 
+    description "" 
+    version "" 
+}
+
+config {
+    dependency_source_path "./lib" 
+    dependency_binary_path "./bin" 
+}
+
+dependencies {
+    "https://github.com/onyx-lang/pkg-http-server" "0.3.8" git="https://github.com/onyx-lang/pkg-http-server" 
+}
+
+lsp {
+    mode "project" 
+    source_files "./server.onyx" 
+    runtime "onyx" 
+    include_dirs "" 
+    working_dir "." 
+}
+
+build {
+    default {
+        source "./server.onyx" 
+        target "./dist/server.wasm" 
+    }
+}
+

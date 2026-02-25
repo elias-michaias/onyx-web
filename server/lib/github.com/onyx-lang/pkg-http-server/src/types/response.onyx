@@ -1,0 +1,247 @@
+package http.server
+
+use core {io}
+use core.encoding.json
+
+Response :: struct {
+    status_code: u32;
+    output: &io.BufferStream;
+    writer: io.Writer;
+
+    //
+    // Apparently, this is not the best way to represent
+    // headers because there can be cases where multiple
+    // headers of the same name are present. Techincally,
+    // they should be combinable into a single header with
+    // comma separated values. However, sometimes that
+    // apparently that does not always work. Also, there
+    // was an issue opened in 2015 on nodejs's http library
+    // about this exact issue and it still in 2022 has not
+    // been fully resolved.
+    headers: Map(str, str);
+
+    cookies: Map(str, str);
+
+    is_chunked: bool = false;
+
+    completed := false;
+}
+
+#package
+response_init :: (res: &Response) {
+    res.writer, res.output = io.string_builder();
+}
+
+#inject
+Response.write :: macro (res: &Response, data: $T) {
+    io.write(&res.writer, data);
+}
+
+#inject
+Response.json :: (res: &Response, data: $T) {
+    res.headers["Content-Type"] = "application/json";
+
+    err := json.encode(&res.writer, data);
+    if err != .None {
+        res.status_code = 500;
+    }
+}
+
+#inject
+Response.html :: (res: &Response, html: [] u8) {
+    res.headers["Content-Type"] = "text/html";
+    io.write(&res.writer, html);
+}
+
+#inject
+Response.body :: (res: &Response, type: str, data: [] u8) {
+    res.headers["Content-Type"] = type;
+    io.write(&res.writer, data);
+}
+
+#inject
+Response.file :: (res: &Response, path: str, type := "") {
+    if os.file_exists(path) && os.is_file(path) {
+        t := type if type != "" else guess_mime_type(path);
+
+        res.headers["Content-Type"] = t;
+        io.write(&res.writer, os.get_contents(path));
+    } else {
+        res.status_code = 404;
+    }
+}
+
+#inject
+Response.redirect :: macro (res: &Response, location: str, status := 302) {
+    res.status_code = status;
+    res.headers["Location"] = location;
+}
+
+#inject
+Response.status :: macro (res: &Response, status: u32) {
+    res.status_code = status;
+}
+
+#inject
+Response.chunked :: macro (res: &Response, chunked := true) {
+    res.chunked = true;
+}
+
+#inject
+Response.cookie :: macro (res: &Response, key: str, value: str) {
+    res.cookies[key] = value;
+}
+
+#inject
+Response.end :: macro (res: &Response) {
+    res.completed = true;
+}
+
+
+#package
+response_free :: (res: &Response) {
+    delete(&res.headers);
+    delete(res.output);
+    io.writer_free(&res.writer);
+}
+
+#package
+response_finalize :: (res: &Response) {
+    //
+    // This is a hack that makes sure the response is correct,
+    // even if the pipeline did not set the content type or body.
+    if res.status_code == 404 && !res.headers->has("Content-Type") {
+        res->body("text/plain", "Not found.");
+    }
+
+    res.headers["Server"] = "Onyx-Http";
+
+    if res.is_chunked {
+        res.headers["Transfer-Encoding"] = "chunked";
+    } else {
+        content := string.as_str(res.output);
+        res.headers["Content-Length"] = core.tprintf("{}", content.length);
+    }
+
+    if res.status_code == 0 {
+        res.status_code = 404;
+    }
+
+    // Add the Date header.
+    t := time.now();
+
+    buf: [128] u8;
+    formatted_time := time.strftime(buf, "%a, %d %b %Y %H:%M:%S +0000", &t);
+    res.headers["Date"] = formatted_time |> string.alloc_copy();
+}
+
+#package
+send_response :: (res: &Response, s: &io.Stream) {
+    w := io.writer_make(s, 0);
+
+    io.write_format(&w, "HTTP/1.1 {} {}\r\n",
+        res.status_code,
+        status_code_to_message(res.status_code));
+
+    for& res.headers.entries {
+        io.write_format(&w, "{}: {}\r\n", it.key, it.value);
+    }
+
+    for& res.cookies.entries {
+        io.write_format(&w, "Set-Cookie: {}={}; Path=/\r\n", it.key, it.value);
+    }
+
+    io.write(&w, "\r\n");
+
+    contents := string.as_str(res.output);
+
+    if res.is_chunked {
+        remaining := contents.length;
+        while remaining > 0 {
+            to_send := core.math.min(remaining, 16 * 1024);
+            io.write(&w, core.tprintf("{b16}\r\n", to_send));
+            io.write(&w, contents[0 .. to_send]);
+            io.write(&w, "\r\n");
+
+            string.advance(&contents, to_send);
+            remaining -= to_send;
+        }
+
+        io.write(&w, "0\r\n\r\n");
+
+    } else {
+        io.write(&w, contents);
+    }
+
+    io.writer_free(&w);
+}
+
+#package
+status_code_to_message :: (s: u32) => {
+    switch s {
+        case 100 do return "Continue";
+        case 101 do return "Switching Protocols";
+        case 102 do return "Processing";
+        case 103 do return "Early Hints";
+
+        case 200 do return "OK";
+        case 201 do return "Created";
+        case 202 do return "Accepted";
+        case 203 do return "Non-Authoritative Information";
+        case 204 do return "No Content";
+        case 205 do return "Reset Content";
+        case 206 do return "Partial Content";
+
+        case 300 do return "Multiple Choices";
+        case 301 do return "Moved Permanently";
+        case 302 do return "Found";
+        case 303 do return "See Other";
+        case 304 do return "Not Modified";
+        case 305 do return "Use Proxy";
+        case 307 do return "Temporary Redirect";
+        case 308 do return "Permanent Redirect";
+
+        case 400 do return "Bad Request";
+        case 401 do return "Unauthorized";
+        case 402 do return "Payment Required";
+        case 403 do return "Forbidden";
+        case 404 do return "Not Found";
+        case 405 do return "Method Not Allowed";
+        case 406 do return "Not Acceptable";
+        case 407 do return "Proxy Authenication Required";
+        case 408 do return "Request Timeout";
+        case 409 do return "Conflict";
+        case 410 do return "Gone";
+        case 411 do return "Length Required";
+        case 412 do return "Precondition Failed";
+        case 413 do return "Payload Too Large";
+        case 414 do return "URI Too Long";
+        case 415 do return "Unsupported Media Type";
+        case 416 do return "Range Not Satisfiable";
+        case 417 do return "Expectation failed";
+        case 418 do return "I'm a teapot";
+        case 421 do return "Misdirected Request";
+        case 422 do return "Unprocessable Entity";
+        case 425 do return "Too Early";
+        case 426 do return "Upgrade Required";
+        case 428 do return "Precondition Required";
+        case 429 do return "Too Many Requests";
+        case 431 do return "Request Header Fields Too Large";
+        case 451 do return "Unavailable For Legal Reasons";
+
+        case 500 do return "Internal Server Error";
+        case 501 do return "Not Implemented";
+        case 502 do return "Bad Gateway";
+        case 503 do return "Service Unavailable";
+        case 504 do return "Gateway Timeout";
+        case 505 do return "HTTP Version Not Supported";
+        case 506 do return "Variant Also Neogitates";
+        case 507 do return "Insufficient Storage";
+        case 508 do return "Loop Detected";
+        case 510 do return "Not Extended";
+        case 511 do return "Network Authenication Required";
+
+        case #default do return "UNKNOWN";
+    }
+}
+

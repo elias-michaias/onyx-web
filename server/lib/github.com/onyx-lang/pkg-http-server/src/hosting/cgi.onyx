@@ -1,0 +1,69 @@
+package http.server
+
+use runtime {info}
+use core.os
+use core { stdio }
+
+CGI :: struct {
+    pipeline: Pipeline;
+}
+
+cgi :: #match {}
+
+#overload
+cgi :: (p: $P/Pipeable) {
+    pipe := pipeline();
+    pipe->pipe(p);
+    cgi(pipe);
+}
+
+#overload
+cgi :: (p: Pipeline) {
+    req := make_request_from_env();
+    defer request_free(&req);
+
+    req.body.request = &req;
+
+    res: Response;
+    response_init(&res);
+    defer response_free(&res);
+
+    pipe := p;
+    pipe->process(&req, &res);
+
+    response_finalize(&res);
+    send_response(&res, &stdio.stream);
+}
+
+
+make_request_from_env :: () -> Request {
+    env := os.env_vars();
+
+    req: Request;
+
+    req.method = info.enum_value(typeof req.method, env["REQUEST_METHOD"] ?? "");
+    req.endpoint = env->get("PATH_TRANSLATED") ?? (env->get("PATH_INFO") ?? "");
+    req._processed_endpoint = process_url_to_route_elems(req.endpoint);
+
+    req.address.ip = env["REMOTE_ADDR"] ?? "";
+
+    for iter.as_iter(env) {
+        if string.starts_with(it.key, "HTTP_") {
+            req.headers->put(string.advance(it.key, "HTTP_".count), it.value);
+        }
+    }
+
+    req.headers["content-type"]   = env["HTTP_CONTENT_TYPE"] ?? "";
+    req.headers["user-agent"]     = env["HTTP_USER_AGENT"] ?? "";
+    req.headers["content-length"] = env["HTTP_CONTENT_LENGTH"] ?? "";
+
+    query_string := env["QUERY_STRING"] ?? "";
+    parse_url_encoded_key_value(&req.query, &query_string);
+    
+    parse_cookies(env["HTTP_COOKIE"] ?? "", &req.cookies);
+
+    req.body.reader = alloc.on_heap(io.reader_make(&stdio.stream));
+
+    return req;
+}
+

@@ -1,0 +1,25 @@
+#load "core/std"
+#load "./../module"
+
+// This prevents you from having to type
+// http.Request and http.Response over and
+// over again...
+use http
+use http.server {
+    Req :: Request,
+    Res :: Response,
+}
+
+#tag http.server.route.{.GET, "/index"}
+(req: &Req, res: &Res) {
+    res->status(200);
+    res->html("From a tag!");
+}
+
+main :: () {
+    router := http.server.router();
+    router->collect_routes();
+
+    app := http.server.tcp(&router);
+    app->serve(8080);
+}

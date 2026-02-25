@@ -1,0 +1,21 @@
+#load "core/std"
+#load "./../module"
+
+use core {*}
+use http
+
+main :: () {
+    p := http.server.pipeline();
+
+    p->add((req, res) => {
+        printf("{} was requested!\n", req.endpoint);
+    });
+
+    p->add((req, res) => {
+        res->status(200);
+        res->html("Working!");
+    });
+
+    app := http.server.tcp(p);
+    app->serve(8080);
+}

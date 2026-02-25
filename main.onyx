@@ -1,0 +1,15 @@
+use core {*}
+
+DOM :: js.Global->get("document")
+
+console :: struct {
+    log :: (msgs: ..any) => {
+        for msg in msgs {
+            js.Global->get("console")->call("log", conv.format_va("{}", any.[msg]))
+        }
+    }  
+}
+
+main :: () {
+    console.log("foobar")
+}
